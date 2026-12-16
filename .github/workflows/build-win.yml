@@ -1,0 +1,67 @@
+name: Build Windows x64 and ARM64
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            os: windows-2022
+            target: x86_64-pc-windows-msvc
+            flutter_arch: windows-x64
+          - arch: aarch64
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            flutter_arch: windows-arm64
+
+    runs-on: ${{ matrix.os }}
+
+    env:
+      RENDEZVOUS_SERVER: ${{ secrets.RENDEZVOUS_SERVER }}
+      RS_PUB_KEY: ${{ secrets.RS_PUB_KEY }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install vcpkg dependencies
+        run: |
+          git clone https://github.com/microsoft/vcpkg.git C:\vcpkg
+          C:\vcpkg\bootstrap-vcpkg.bat
+          C:\vcpkg\vcpkg.exe install libvpx:${{ matrix.arch }}-windows-static libyuv:${{ matrix.arch }}-windows-static opus:${{ matrix.arch }}-windows-static aom:${{ matrix.arch }}-windows-static
+        shell: cmd
+
+      - name: Build RustDesk
+        env:
+          VCPKG_ROOT: C:\vcpkg
+        run: |
+          python build.py --flutter --portable
+        shell: cmd
+
+      - name: Upload Build Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rustdesk-win-${{ matrix.arch }}
+          path: |
+            flutter/build/windows/**/runner/Release/*
+            target/${{ matrix.target }}/release/*.exe
